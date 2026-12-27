@@ -58,6 +58,8 @@ set(
 set(
   FLAGS
   $<IF:$<CXX_COMPILER_ID:MSVC>,/Zi,-g>
+  # libassert's gtest integration needs the standard-conforming preprocessor
+  $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>
 )
 
 set(STD cxx_std_23)
