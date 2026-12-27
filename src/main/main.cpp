@@ -14,7 +14,7 @@
 
 template<> struct fmt::formatter<lyra::cli> : ostream_formatter {};
 
-int main(int argc, char** argv) CPPTRACE_TRY {
+int run(int argc, char** argv) {
     bool show_help = false;
     std::string log_level = "info";
     int number = 0;
@@ -36,8 +36,20 @@ int main(int argc, char** argv) CPPTRACE_TRY {
     spdlog::debug("Computing factorial of {}", number);
     fmt::println("Factorial: {}", factorial(number));
     return 0;
-} CPPTRACE_CATCH(const std::exception& exception) {
-    fmt::println(stderr, "Caught exception {}: {}", cpptrace::demangle(typeid(exception).name()), exception.what());
-    cpptrace::from_current_exception().print();
-    return 1;
+}
+
+int main(int argc, char** argv) {
+    int exit_code = 1;
+    CPPTRACE_TRY { // Other than on windows you can return directly from this block
+        exit_code = run(argc, argv);
+    } CPPTRACE_CATCH(const std::exception& exception) {
+        fmt::println(
+            stderr,
+            "Caught exception {}: {}",
+            cpptrace::demangle(typeid(exception).name()),
+            exception.what()
+        );
+        cpptrace::from_current_exception().print();
+    }
+    return exit_code;
 }

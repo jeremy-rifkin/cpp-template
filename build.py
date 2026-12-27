@@ -156,9 +156,12 @@ def ensure_conan_profile(conan, compiler=None):
     conan_profile = (compiler_directory(compiler) / "conan-profile").resolve()
     if not conan_profile.exists():
         execute(conan, "profile", "detect", "--name", conan_profile)
-        if "compiler=" not in conan_profile.read_text():
+        detected_settings = conan_profile.read_text()
+        if "compiler=" not in detected_settings:
             conan_profile.unlink()
             sys.exit("error: conan could not detect the compiler, see its output above")
+        # MSVC defaults to C++14, which the gtest and libassert packages refuse
+        conan_profile.write_text(detected_settings.replace("compiler.cppstd=14", "compiler.cppstd=17"))
     return conan_profile
 
 
@@ -169,6 +172,9 @@ def ensure_dependencies(compiler, cmake_build_type):
     conan = ensure_conan()
     profile_argument = f"--profile:all={ensure_conan_profile(conan, compiler)}"
     update_lockfile_arguments = ["--lockfile-partial", f"--lockfile-out={LOCKFILE}"]
+    # For clang, conan activates a Visual Studio toolset it guesses, which may not be installed.
+    # clang finds Visual Studio by itself, and gcc does not use it.
+    without_visual_studio_activation = ["-c", "tools.microsoft.msbuild:installation_path="] if compiler else []
     with open(compiler_directory(compiler) / "conangraph.html", "w") as graph_file:
         execute(
             conan,
@@ -192,10 +198,20 @@ def ensure_dependencies(compiler, cmake_build_type):
         f"build_type={cmake_build_type}",
         "-of",
         conan_directory(compiler),
+        "-c",
+        "tools.cmake.cmaketoolchain:generator=Ninja",
+        *without_visual_studio_activation,
         profile_argument,
         *update_lockfile_arguments,
     )
     fingerprint_file.write_text(dependencies_fingerprint())
+
+
+def load_visual_studio_environment(generators_directory):
+    activation_script = generators_directory / "conanvcvars.bat"
+    if activation_script.exists():
+        variables = subprocess.check_output(f"{activation_script} > nul && set", shell=True, encoding="oem")
+        os.environ.update(line.split("=", 1) for line in variables.splitlines() if "=" in line)
 
 
 def ensure_configured(build_type_name, compiler):
@@ -205,6 +221,7 @@ def ensure_configured(build_type_name, compiler):
     ensure_dependencies(compiler, build_type.cmake_build_type)
     build_directory = compiler_directory(compiler) / build_type_name
     generators_directory = conan_directory(compiler) / "build" / build_type.cmake_build_type / "generators"
+    load_visual_studio_environment(generators_directory)
     configure_command = [
         "cmake",
         "-S",
