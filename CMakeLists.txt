@@ -22,8 +22,16 @@ find_package(libassert REQUIRED)
 
 # --------- Presets ---------
 
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
-set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
+if(MSVC)
+  set(CMAKE_CXX_FLAGS_RELEASE "/O2 /DNDEBUG")
+  set(CMAKE_C_FLAGS_RELEASE "/O2 /DNDEBUG")
+  add_link_options(/DEBUG)
+  # /DEBUG turns these two linker optimizations off by default
+  string(APPEND CMAKE_EXE_LINKER_FLAGS_RELEASE " /OPT:REF /OPT:ICF")
+else()
+  set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
+  set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
+endif()
 
 # --------- Options ---------
 
@@ -49,7 +57,9 @@ set(
 
 set(
   FLAGS
-  -g
+  $<IF:$<CXX_COMPILER_ID:MSVC>,/Zi,-g>
+  # libassert's gtest integration needs the standard-conforming preprocessor
+  $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>
 )
 
 set(STD cxx_std_23)

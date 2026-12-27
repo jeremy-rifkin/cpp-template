@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  build-and-test:
+  linux:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -21,3 +21,21 @@ jobs:
         run: just build --compiler ${{ matrix.compiler }}
       - name: test
         run: just test --compiler ${{ matrix.compiler }}
+
+  windows:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arguments: ["", "--compiler clang", "--compiler gcc"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: choco install -y ninja just
+      - name: build
+        run: just build ${{ matrix.arguments }}
+      - name: test
+        run: just test ${{ matrix.arguments }}

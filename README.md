@@ -29,7 +29,8 @@ Build types:
 | `--trace`   | `build/default/trace`   | Release plus `-fno-omit-frame-pointer`, for perf, magic-trace, etc |
 | `--asan`    | `build/default/asan`    | Debug plus the address and undefined behaviour sanitizers          |
 
-`-g` is used always. `just run` can run a target under another tool with `--wrap`:
+Debug symbols are always generated (`-g`, or `/Zi` and `/DEBUG` with MSVC). `just run` can run a target under another
+tool with `--wrap`:
 
 ```sh
 just run --wrap "gdb --args" main -n 10
@@ -101,3 +102,6 @@ In case of conan dependency conflicts, the conan dependency graph is rendered to
 - CMake 3.20+
 - Ninja
 - A C++ compiler
+
+On Windows, `just` also needs `sh`, which Git for Windows provides. The compiler can be Visual Studio (or its Build
+Tools), which is used by default, LLVM with `--compiler clang`, or MinGW-w64 with `--compiler gcc`.
