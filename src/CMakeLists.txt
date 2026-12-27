@@ -1,5 +1,2 @@
-binary(
-  main
-  SOURCES
-  factorial.cpp
-)
+add_subdirectory(core)
+add_subdirectory(main)

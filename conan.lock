@@ -1,0 +1,20 @@
+{
+    "version": "0.5",
+    "requires": [
+        "zstd/1.5.7#b68ca8e3de04ba5957761751d1d661f4%1760955092.069",
+        "zlib/1.4#f51abf05ab684e2283b6d4c1243b624f%1793979742.583",
+        "spdlog/1.17.0#bcbaaf7147bda6ad24ffbd1ac3d7142c%1767636069.964",
+        "lyra/1.8.0#6c5f9cf8f5dc61d43070015c01622cd9%1782673180.857",
+        "libdwarf/2.1.0#eeec97d0fa36e5858f60706654ce50d8%1753852612.143",
+        "libassert/2.2.1#aef53641a576e4bf71c14110b1e9cf01%1769150057.497",
+        "gtest/1.18.0#c90cf4afa960901aae4923bb63a56e56%1796037113.765",
+        "fmt/12.1.0#6baf0fb8351783472b94ee6e36232391%1785754553.994",
+        "cpptrace/1.0.4#f8aab4635af0af4d44e622eedec16642%1777373163.79",
+        "benchmark/1.10.0#7fcf1950d0dfaeb2456561a379daa894%1793610279.35"
+    ],
+    "build_requires": [
+        "cmake/4.5.1#60efa24751433668330c83a45b149047%1795694694.031"
+    ],
+    "python_requires": [],
+    "config_requires": []
+}

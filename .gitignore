@@ -3,3 +3,5 @@
 .idea/
 .venv/
 build/
+CMakeUserPresets.json
+notes.txt

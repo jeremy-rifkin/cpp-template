@@ -1,6 +1,6 @@
-#include <libassert/assert-gtest.hpp>
+#include "core/factorial.hpp"
 
-#include "factorial.hpp"
+#include <libassert/assert-gtest.hpp> // must come last
 
 TEST(Factorial, Basic) {
     ASSERT(factorial(0) == 1);

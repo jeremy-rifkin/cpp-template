@@ -1,0 +1,5 @@
+binary(
+  main
+  LIBS
+  core
+)

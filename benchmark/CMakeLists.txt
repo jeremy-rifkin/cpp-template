@@ -1,14 +1,12 @@
 find_package(benchmark REQUIRED)
 
-add_custom_target(all_benchmarks)
+add_custom_target(run_benchmarks)
 function(benchmark TARGET)
-  cmake_parse_arguments(BENCH "" "" "SOURCES;LIBS;FLAGS;DEFS" ${ARGN})
-  add_executable(${TARGET}_bench EXCLUDE_FROM_ALL ${BENCH_SOURCES})
-  apply_settings(${TARGET}_bench)
-  target_link_libraries(${TARGET}_bench PUBLIC ${BENCH_LIBS} benchmark::benchmark_main)
-  target_compile_definitions(${TARGET}_bench PUBLIC ${BENCH_DEFS})
-  target_compile_options(${TARGET}_bench PUBLIC ${BENCH_FLAGS})
-  add_dependencies(all_benchmarks ${TARGET}_bench)
+  add_executable(${TARGET}_benchmark EXCLUDE_FROM_ALL)
+  configure_target(${TARGET}_benchmark ${ARGN})
+  target_link_libraries(${TARGET}_benchmark PUBLIC benchmark::benchmark_main)
+  add_dependencies(run_benchmarks ${TARGET}_benchmark)
+  add_custom_command(TARGET run_benchmarks POST_BUILD COMMAND ${TARGET}_benchmark USES_TERMINAL)
 endfunction()
 
 benchmark(
@@ -16,5 +14,5 @@ benchmark(
   SOURCES
   factorial.cpp
   LIBS
-  main_OBJ
+  core
 )
