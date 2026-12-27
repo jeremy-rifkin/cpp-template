@@ -27,7 +27,9 @@ set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
 
 # --------- Options ---------
 
-option(FRAME_POINTERS "Keep frame pointers so that profilers can unwind the stack" OFF)
+set(BUILD_TYPE_FLAGS "" CACHE STRING "Extra compile and link flags of the build type, from build.py")
+add_compile_options(${BUILD_TYPE_FLAGS})
+add_link_options(${BUILD_TYPE_FLAGS})
 
 set(
   COMMON_LIBS
@@ -49,9 +51,6 @@ set(
   FLAGS
   -g
 )
-if(FRAME_POINTERS)
-  list(APPEND FLAGS -fno-omit-frame-pointer)
-endif()
 
 set(STD cxx_std_23)
 

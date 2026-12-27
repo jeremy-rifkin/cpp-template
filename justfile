@@ -5,12 +5,12 @@ python := if os_family() == "windows" { "python" } else { "python3" }
 _default:
     @just --list
 
-# Build everything: just build [--debug|--release|--trace]
+# Build everything: just build [--release], see `just build --help` for all build types
 [no-exit-message]
 build *arguments:
     @{{ python }} build.py build "$@"
 
-# Build and run the tests: just test [--debug|--release|--trace]
+# Build and run the tests: just test [--release]
 [no-exit-message]
 test *arguments:
     @{{ python }} build.py test "$@"

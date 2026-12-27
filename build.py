@@ -19,12 +19,11 @@ from typing import NamedTuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 BUILD_DIRECTORY = Path("build")
-CONAN_DIRECTORY = BUILD_DIRECTORY / "conan"
 VENV_DIRECTORY = Path(".venv")
 CONANFILE = Path("conanfile.py")
 LOCKFILE = Path("conan.lock")
 LOCKFILE_SECTIONS = ["requires", "build_requires", "python_requires", "config_requires"]
-BUMP_DIRECTORY = BUILD_DIRECTORY / "bump-deps"
+CXX_COMPILERS = {"gcc": "g++", "clang": "clang++"}
 DOTTED_NUMBERS = r"\d+(?:\.\d+)*"
 PINNED_REQUIREMENT = re.compile(rf'requires\("(?P<name>[^/"]+)/(?P<version>{DOTTED_NUMBERS})"')
 
@@ -36,19 +35,19 @@ PIP_WITH_UPLOAD_DATE_FILTER = "pip==26.0.1"
 
 class BuildType(NamedTuple):
     cmake_build_type: str
-    cmake_arguments: list
+    extra_flags: list
     description: str
-
-
-class Bump(NamedTuple):
-    pinned_reference: str
-    newest_reference: str
 
 
 BUILD_TYPES = {
     "debug": BuildType("Debug", [], "debug build (default)"),
     "release": BuildType("Release", [], "optimized build"),
-    "trace": BuildType("Release", ["-DFRAME_POINTERS=ON"], "optimized build that keeps frame pointers, for profilers"),
+    "trace": BuildType(
+        "Release",
+        ["-fno-omit-frame-pointer"],
+        "optimized build that keeps frame pointers, for profilers",
+    ),
+    "asan": BuildType("Debug", ["-fsanitize=address,undefined"], "debug build with sanitizers"),
 }
 
 
@@ -66,6 +65,32 @@ def execute(*command, stdout=None):
     if completed_process.returncode != 0:
         sys.exit(completed_process.returncode)
     return completed_process
+
+
+def remove_directory(directory):
+    if directory.exists():
+        shutil.rmtree(directory)
+
+
+def compiler_directory(compiler=None):
+    folder_name = re.sub(r"[^\w.+-]+", "-", compiler).strip("-") if compiler else "default"
+    return BUILD_DIRECTORY / folder_name
+
+
+def conan_directory(compiler):
+    return compiler_directory(compiler) / "conan"
+
+
+def use_compiler(compiler):
+    c_compiler = Path(compiler)
+    family, dash, version = c_compiler.name.partition("-")
+    if family not in CXX_COMPILERS:
+        sys.exit(
+            "error: --compiler takes gcc or clang, optionally with a version or as an absolute path:"
+            " gcc-14, /opt/homebrew/opt/llvm/bin/clang"
+        )
+    os.environ["CC"] = compiler
+    os.environ["CXX"] = str(c_compiler.with_name(CXX_COMPILERS[family] + dash + version))
 
 
 def find_in_venv(program):
@@ -105,6 +130,10 @@ def locked_references(lockfile_text):
     return [reference for section in LOCKFILE_SECTIONS for reference in lockfile.get(section, [])]
 
 
+def locked_packages(lockfile_text):
+    return {reference.partition("%")[0] for reference in locked_references(lockfile_text)}
+
+
 def packages_inside_cooldown(lockfile_text):
     cutoff = cooldown_cutoff()
     return [reference for reference in locked_references(lockfile_text) if not was_published_before(reference, cutoff)]
@@ -117,22 +146,30 @@ def cooldown_refusal(packages):
     )
 
 
-def dependencies_fingerprint(profile, cmake_build_type):
+def dependencies_fingerprint():
     lockfile_contents = LOCKFILE.read_bytes() if LOCKFILE.exists() else b""
-    install_inputs = CONANFILE.read_bytes() + lockfile_contents + f"{profile} {cmake_build_type}".encode()
-    return hashlib.sha256(install_inputs).hexdigest()
+    return hashlib.sha256(CONANFILE.read_bytes() + lockfile_contents).hexdigest()
 
 
-def ensure_dependencies(profile, cmake_build_type):
-    fingerprint_file = CONAN_DIRECTORY / f"{cmake_build_type}.fingerprint"
-    if fingerprint_file.exists() and fingerprint_file.read_text() == dependencies_fingerprint(profile, cmake_build_type):
+def ensure_conan_profile(conan, compiler=None):
+    # Absolute, because conan looks for a plain name in its own home folder
+    conan_profile = (compiler_directory(compiler) / "conan-profile").resolve()
+    if not conan_profile.exists():
+        execute(conan, "profile", "detect", "--name", conan_profile)
+        if "compiler=" not in conan_profile.read_text():
+            conan_profile.unlink()
+            sys.exit("error: conan could not detect the compiler, see its output above")
+    return conan_profile
+
+
+def ensure_dependencies(compiler, cmake_build_type):
+    fingerprint_file = conan_directory(compiler) / f"{cmake_build_type}.fingerprint"
+    if fingerprint_file.exists() and fingerprint_file.read_text() == dependencies_fingerprint():
         return
     conan = ensure_conan()
-    profile_argument = f"--profile:all={profile}"
+    profile_argument = f"--profile:all={ensure_conan_profile(conan, compiler)}"
     update_lockfile_arguments = ["--lockfile-partial", f"--lockfile-out={LOCKFILE}"]
-    BUILD_DIRECTORY.mkdir(exist_ok=True)
-    execute(conan, "profile", "detect", "--name", profile, "--exist-ok")
-    with open(BUILD_DIRECTORY / "conangraph.html", "w") as graph_file:
+    with open(compiler_directory(compiler) / "conangraph.html", "w") as graph_file:
         execute(
             conan,
             "graph",
@@ -154,58 +191,69 @@ def ensure_dependencies(profile, cmake_build_type):
         "-s",
         f"build_type={cmake_build_type}",
         "-of",
-        CONAN_DIRECTORY,
+        conan_directory(compiler),
         profile_argument,
         *update_lockfile_arguments,
     )
-    fingerprint_file.write_text(dependencies_fingerprint(profile, cmake_build_type))
+    fingerprint_file.write_text(dependencies_fingerprint())
 
 
-def ensure_configured(build_type_name, profile):
+def ensure_configured(build_type_name, compiler):
+    if compiler:
+        use_compiler(compiler)
     build_type = BUILD_TYPES[build_type_name]
-    ensure_dependencies(profile, build_type.cmake_build_type)
-    build_directory = BUILD_DIRECTORY / build_type_name
-    # Only the first configure is needed: ninja reruns cmake when CMakeLists.txt or the files conan generates change
-    if not (build_directory / "build.ninja").exists():
-        generators_directory = CONAN_DIRECTORY / "build" / build_type.cmake_build_type / "generators"
-        execute(
-            "cmake",
-            "-S",
-            ".",
-            "-B",
-            build_directory,
-            "-GNinja",
-            f"-DCMAKE_BUILD_TYPE={build_type.cmake_build_type}",
-            f"-DCMAKE_TOOLCHAIN_FILE={generators_directory / 'conan_toolchain.cmake'}",
-            "-DCMAKE_EXPORT_COMPILE_COMMANDS=On",
-            *build_type.cmake_arguments,
-        )
+    ensure_dependencies(compiler, build_type.cmake_build_type)
+    build_directory = compiler_directory(compiler) / build_type_name
+    generators_directory = conan_directory(compiler) / "build" / build_type.cmake_build_type / "generators"
+    configure_command = [
+        "cmake",
+        "-S",
+        ".",
+        "-B",
+        str(build_directory),
+        "-GNinja",
+        f"-DCMAKE_BUILD_TYPE={build_type.cmake_build_type}",
+        f"-DCMAKE_TOOLCHAIN_FILE={generators_directory / 'conan_toolchain.cmake'}",
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=On",
+        f"-DBUILD_TYPE_FLAGS={';'.join(build_type.extra_flags)}",
+    ]
+    configured_with = build_directory / "configure-command"
+    # Ninja reruns cmake when CMakeLists.txt or the files conan generates change, but not when this command changes
+    if not configured_with.exists() or configured_with.read_text() != shlex.join(configure_command):
+        remove_directory(build_directory)
+        execute(*configure_command)
+        configured_with.write_text(shlex.join(configure_command))
     return build_directory
 
 
-def build(build_type_name, profile, target=None):
-    build_directory = ensure_configured(build_type_name, profile)
+def build(build_type_name, compiler, target=None):
+    build_directory = ensure_configured(build_type_name, compiler)
     target_arguments = ["--target", target] if target else []
     execute("cmake", "--build", build_directory, *target_arguments)
     return build_directory
 
 
 def command_build(arguments):
-    build(arguments.build_type, arguments.profile)
+    build(arguments.build_type, arguments.compiler)
 
 
 def command_test(arguments):
-    build_directory = build(arguments.build_type, arguments.profile, target="all_tests")
+    build_directory = build(arguments.build_type, arguments.compiler, target="all_tests")
     execute("ctest", "--test-dir", build_directory, "--output-on-failure")
 
 
 def command_benchmark(arguments):
-    build("release", arguments.profile, target="run_benchmarks")
+    build("release", arguments.compiler, target="run_benchmarks")
 
 
 def command_run(arguments):
-    build_directory = build(arguments.build_type, arguments.profile, target=arguments.target)
+    build_directory = build(arguments.build_type, arguments.compiler, target=arguments.target)
     execute(*shlex.split(arguments.wrap), build_directory / arguments.target, *arguments.target_arguments)
+
+
+class Bump(NamedTuple):
+    pinned_reference: str
+    newest_reference: str
 
 
 def version_numbers(version):
@@ -242,11 +290,12 @@ def apply_bumps(conanfile_text, bumps):
     return conanfile_text
 
 
-def lock_dependencies(conan, profile, conanfile_text):
-    candidate_conanfile = BUMP_DIRECTORY / CONANFILE
-    candidate_lockfile = BUMP_DIRECTORY / LOCKFILE
+def lock_dependencies(conan, conanfile_text):
+    bump_directory = compiler_directory() / "bump-deps"
+    candidate_conanfile = bump_directory / CONANFILE
+    candidate_lockfile = bump_directory / LOCKFILE
     ignore_existing_lockfile = "--lockfile="
-    BUMP_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    bump_directory.mkdir(parents=True, exist_ok=True)
     candidate_conanfile.write_text(conanfile_text)
     lock_creation = run(
         conan,
@@ -256,7 +305,7 @@ def lock_dependencies(conan, profile, conanfile_text):
         "--update",
         ignore_existing_lockfile,
         f"--lockfile-out={candidate_lockfile}",
-        f"--profile:all={profile}",
+        f"--profile:all={ensure_conan_profile(conan)}",
     )
     if lock_creation.returncode != 0:
         return None
@@ -278,26 +327,19 @@ def print_bump_report(bumps, bumped_conanfile, previous_lockfile, lockfile):
     if not bumps:
         print("  every pinned version is the newest")
 
-    def without_timestamps(lockfile_text):
-        return {reference.partition("%")[0] for reference in locked_references(lockfile_text)}
-
-    previously_locked = without_timestamps(previous_lockfile)
-    changed_packages = previously_locked ^ without_timestamps(lockfile)
-
-    def by_name_with_removals_first(package):
-        name = package.partition("/")[0]
-        return (name, package not in previously_locked, package)
-
+    removed_packages = locked_packages(previous_lockfile) - locked_packages(lockfile)
+    added_packages = locked_packages(lockfile) - locked_packages(previous_lockfile)
     print(f"{LOCKFILE}:")
-    for package in sorted(changed_packages, key=by_name_with_removals_first):
-        print("  -" if package in previously_locked else "  +", package)
-    if not changed_packages:
+    for package in sorted(removed_packages):
+        print("  -", package)
+    for package in sorted(added_packages):
+        print("  +", package)
+    if not removed_packages and not added_packages:
         print("  no changes")
 
 
 def command_bump_dependencies(arguments):
     conan = ensure_conan()
-    execute(conan, "profile", "detect", "--name", arguments.profile, "--exist-ok")
     original_conanfile = CONANFILE.read_text()
     previous_lockfile = LOCKFILE.read_text() if LOCKFILE.exists() else "{}"
     bumps = available_bumps(conan, original_conanfile)
@@ -309,23 +351,18 @@ def command_bump_dependencies(arguments):
         candidate_conanfile = apply_bumps(bumped_conanfile, attempted_bumps)
         if candidate_conanfile == bumped_conanfile:
             continue
-        candidate_lockfile = lock_dependencies(conan, arguments.profile, candidate_conanfile)
+        candidate_lockfile = lock_dependencies(conan, candidate_conanfile)
         if candidate_lockfile is not None:
             bumped_conanfile = candidate_conanfile
             lockfile = candidate_lockfile
     if lockfile is None:
-        lockfile = lock_dependencies(conan, arguments.profile, original_conanfile)
+        lockfile = lock_dependencies(conan, original_conanfile)
     if lockfile is None:
         sys.exit(f"error: the dependencies in {CONANFILE} could not be locked")
 
     print_bump_report(bumps, bumped_conanfile, previous_lockfile, lockfile)
     CONANFILE.write_text(bumped_conanfile)
     LOCKFILE.write_text(lockfile)
-
-
-def remove_directory(directory):
-    if directory.exists():
-        shutil.rmtree(directory)
 
 
 def command_clean(arguments):
@@ -349,10 +386,14 @@ COMMANDS = {
 
 
 def parse_arguments():
-    profile_options = argparse.ArgumentParser(add_help=False)
-    profile_options.add_argument("--profile", default="default", help="conan profile, detected if it doesn't exist")
+    compiler_options = argparse.ArgumentParser(add_help=False)
+    compiler_options.add_argument(
+        "--compiler",
+        metavar="NAME",
+        help="gcc or clang instead of the system default, optionally with a version or as an absolute path",
+    )
 
-    build_type_options = argparse.ArgumentParser(add_help=False, parents=[profile_options])
+    build_type_options = argparse.ArgumentParser(add_help=False, parents=[compiler_options])
     exclusive_build_types = build_type_options.add_mutually_exclusive_group()
     for name, build_type in BUILD_TYPES.items():
         exclusive_build_types.add_argument(
@@ -368,16 +409,12 @@ def parse_arguments():
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
     commands.add_parser("build", parents=[build_type_options], help="build everything")
     commands.add_parser("test", parents=[build_type_options], help="build and run the tests")
-    commands.add_parser("benchmark", parents=[profile_options], help="build and run the benchmarks in release mode")
+    commands.add_parser("benchmark", parents=[compiler_options], help="build and run the benchmarks in release mode")
     run_parser = commands.add_parser("run", parents=[build_type_options], help="build and run one target")
     run_parser.add_argument("--wrap", default="", metavar="COMMAND", help='run under a tool, e.g. "gdb --args"')
     run_parser.add_argument("target", help="target to build and run, e.g. main")
     run_parser.add_argument("target_arguments", nargs=argparse.REMAINDER, help="arguments passed to the target")
-    commands.add_parser(
-        "bump-deps",
-        parents=[profile_options],
-        help="bump the versions pinned in conanfile.py and recreate conan.lock",
-    )
+    commands.add_parser("bump-deps", help="bump the versions pinned in conanfile.py and recreate conan.lock")
     commands.add_parser("clean", help="remove the build folder")
     commands.add_parser("clean-all", help="remove the build folder and the venv")
     return parser.parse_args()

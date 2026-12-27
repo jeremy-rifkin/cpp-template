@@ -5,14 +5,15 @@ Philosophy: It should be as easy as `just build`.
 ## Usage
 
 ```sh
-just build               # debug build, into build/debug
-just build --release     # optimized build, into build/release
-just test                # build and run the tests (also takes --release)
-just benchmark           # build and run the benchmarks, always in release mode
-just run main -n 10      # build and run a target, everything after the name goes to the program
-just bump-deps           # bump the versions in conanfile.py and recreate conan.lock
-just clean               # remove build/
-just clean-all           # remove build/ and the venv
+just build                   # debug build, into build/default/debug
+just build --release         # optimized build, into build/default/release
+just build --compiler clang  # build with another compiler, into build/clang/debug
+just test                    # build and run the tests (also takes --release)
+just benchmark               # build and run the benchmarks, always in release mode
+just run main -n 10          # build and run a target, everything after the name goes to the program
+just bump-deps               # bump the versions in conanfile.py and recreate conan.lock
+just clean                   # remove build/
+just clean-all               # remove build/ and the venv
 ```
 
 Python environment setup, conan setup, cmake configuration, etc are all handled automatically.
@@ -21,11 +22,12 @@ Run `just` to see a list of all commands.
 
 Build types:
 
-| Flag        | Folder          | What                                                              |
-| ----------- | --------------- | ----------------------------------------------------------------- |
-| `--debug`   | `build/debug`   | The default                                                       |
-| `--release` | `build/release` | `-O3 -march=native`, LTO                                          |
-| `--trace`   | `build/trace`   | Release plus `-fno-omit-frame-pointer`, for perf, magic-trace, etc |
+| Flag        | Folder                  | What                                                               |
+| ----------- | ----------------------- | ------------------------------------------------------------------ |
+| `--debug`   | `build/default/debug`   | The default                                                        |
+| `--release` | `build/default/release` | `-O3 -march=native`, LTO                                           |
+| `--trace`   | `build/default/trace`   | Release plus `-fno-omit-frame-pointer`, for perf, magic-trace, etc |
+| `--asan`    | `build/default/asan`    | Debug plus the address and undefined behaviour sanitizers          |
 
 `-g` is used always. `just run` can run a target under another tool with `--wrap`:
 
@@ -38,8 +40,24 @@ Other notes:
 
 - `ccache` is used if available
 - `mold` is used if available (linux only)
-- `just build --profile <name>` uses a different conan profile, the default is `default`
 - `just` only forwards to `build.py`, which also works on its own: `python3 build.py build --release`
+
+## Build configurations
+
+- To add or change a build type, edit the `BUILD_TYPES` table in `build.py`. Each line is a name, the `Debug` or
+  `Release` build it is based on, extra compile and link flags, and a description. For example, this is the line
+  that adds `--asan` to `just build`, `just test`, and `just run`, building into `build/default/asan`:
+
+  ```python
+  "asan": BuildType("Debug", ["-fsanitize=address,undefined"], "debug build with sanitizers"),
+  ```
+
+- To change what `Debug` and `Release` mean, edit the presets section of the top-level `CMakeLists.txt`.
+- To use another compiler, pass `--compiler gcc` or `--compiler clang`, optionally with a version (`gcc-14`) or as an
+  absolute path (`/opt/homebrew/opt/llvm/bin/clang`). Each compiler builds into its own folder under `build/`.
+
+The extra flags of a build type only apply to this project's code, not to the conan packages. A build type whose line
+changed is reconfigured and rebuilt on the next build.
 
 ## Layout
 
@@ -74,7 +92,7 @@ revision or a version range are not touched.
 As a guard against freshly published malicious packages, a 7 dependency cooldown is used (see `DEPENDENCY_COOLDOWN` in
 `build.py`).
 
-In case of conan dependency conflicts, the conan dependency graph is rendered to `build/conangraph.html`.
+In case of conan dependency conflicts, the conan dependency graph is rendered to `build/default/conangraph.html`.
 
 ## Prerequisites
 

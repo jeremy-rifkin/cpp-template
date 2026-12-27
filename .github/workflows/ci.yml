@@ -7,6 +7,10 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
       - name: dependencies
@@ -14,6 +18,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build just
       - name: build
-        run: just build
+        run: just build --compiler ${{ matrix.compiler }}
       - name: test
-        run: just test
+        run: just test --compiler ${{ matrix.compiler }}
